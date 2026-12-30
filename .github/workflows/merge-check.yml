@@ -1,0 +1,71 @@
+# orchestration-merge-check v1 (trial: posts a fixed status)
+name: merge-check
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [other]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      state:
+        type: choice
+        options: [success, failure]
+        default: success
+      fail:
+        type: boolean
+        default: false
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  issue_comment:
+    types: [created]
+  merge_group:
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  statuses: write
+concurrency:
+  group: merge-check-${{ github.event.pull_request.number || github.event.issue.number || github.event.merge_group.head_sha || 'all' }}
+jobs:
+  judge:
+    if: github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/merge-check')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      STATE: ${{ inputs.state || 'success' }}
+      FAIL: ${{ inputs.fail }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: token reads a permission
+        run: |
+          for u in "$OWNER" octocat; do
+            echo "permission $u = $(gh api "repos/$REPO/collaborators/$u/permission" --jq .permission)"
+          done
+      - name: planted failure
+        run: |
+          if [ "$FAIL" = "true" ]; then echo "planted failure"; exit 1; fi
+      - name: post the fixed status
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then echo "schedule run, nothing posted"; exit 0; fi
+          heads=$HEAD
+          if [ -z "$heads" ]; then heads=$(gh api "repos/$REPO/pulls?state=open" --jq '.[].head.sha'); fi
+          for h in $heads; do
+            gh api "repos/$REPO/statuses/$h" -f state="$STATE" -f context=merge-check -f description="trial $STATE from $GITHUB_EVENT_NAME" -f target_url="$RUN_URL" --jq '"posted " + .state + " at " + .created_at'
+          done
+      - name: post error after a failed step
+        if: failure() || cancelled()
+        run: |
+          for h in $(gh api "repos/$REPO/pulls?state=open" --jq '.[].head.sha'); do
+            gh api "repos/$REPO/statuses/$h" -f state=error -f context=merge-check -f description="not judged, run it again" -f target_url="$RUN_URL" --jq '"posted " + .state'
+          done

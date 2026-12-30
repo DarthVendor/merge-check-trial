@@ -1,0 +1,10 @@
+name: other
+on:
+  push:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "made-up second workflow"

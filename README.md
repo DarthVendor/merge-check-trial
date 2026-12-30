@@ -1,0 +1,3 @@
+# merge-check-trial
+
+Throwaway repository for a CI experiment. All content is made up.
